@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>🎴 Memory Game</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background: #222;
+      color: #fff;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    h1 { margin: 20px 0; }
+
+    .screen { display: none; }
+    .active { display: block; }
+
+    #game-board {
+      display: grid;
+      gap: 10px;
+      justify-content: center;
+      margin: 20px auto;
+      width: 90vw;
+      max-width: 600px;
+    }
+
+    .card {
+      width: 100%;
+      aspect-ratio: 3/4;
+      perspective: 1000px;
+      cursor: pointer;
+    }
+    .card-inner {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      text-align: center;
+      transition: transform 0.6s;
+      transform-style: preserve-3d;
+    }
+    .card.flipped .card-inner {
+      transform: rotateY(180deg);
+    }
+    .card-front, .card-back {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      backface-visibility: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      font-size: clamp(20px, 5vw, 40px);
+      border-radius: 8px;
+    }
+    .card-front {
+      background: #fff;
+      color: #000;
+      transform: rotateY(180deg);
+    }
+    .card-back {
+      background: #444;
+      color: #fff;
+    }
+
+    #stats { 
+      margin-top: 15px; 
+      font-size: 1.1em;
+    }
+
+    .controls { margin-top: 12px; }
+    .btn {
+      padding: 10px 16px;
+      border-radius: 6px;
+      border: none;
+      cursor: pointer;
+      margin: 6px;
+      font-weight: bold;
+      font-size: 1em;
+    }
+    .btn-primary { background: #4ecdc4; color: #072; }
+    .btn-secondary { background: #ff6b6b; color: #300; }
+
+    /* الصوت */
+    #mute-btn {
+      position: fixed;
+      top: 18px;
+      right: 18px;
+      z-index: 99;
+      background: #222;
+      color: #4ecdc4;
+      border: 2px solid #4ecdc4;
+      border-radius: 50%;
+      width: 45px;
+      height: 45px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.4em;
+      cursor: pointer;
+      transition: background 0.2s, color 0.2s;
+    }
+    #mute-btn.muted {
+      color: #ff6b6b;
+      border-color: #ff6b6b;
+      background: #444;
+    }
+  </style>
+</head>
+<body>
+  <h1>🎴 Memory Game</h1>
+
+  <!-- زر كتم الصوت -->
+  <button id="mute-btn" title="كتم الصوت" aria-label="Mute/Unmute">
+    🔊
+  </button>
+
+  <!-- Main Menu -->
+  <div id="menu" class="screen active">
+    <h2>Select Difficulty</h2>
+    <button class="btn btn-primary" onclick="startNewGame(4)">4x4 Grid (Easy)</button>
+    <button class="btn btn-primary" onclick="startNewGame(6)">6x6 Grid (Medium)</button>
+    <button class="btn btn-primary" onclick="startNewGame(8)">8x8 Grid (Hard)</button>
+  </div>
+
+  <!-- Game Screen -->
+  <div id="game" class="screen">
+    <div id="game-board"></div>
+    <div id="stats">
+      Moves: <span id="moves">0</span> |
+      Time: <span id="time">0</span> sec |
+      Matches: <span id="matches">0</span>
+    </div>
+    <div class="controls">
+      <button class="btn btn-primary" onclick="game.reset()">Reset</button>
+      <button class="btn btn-secondary" onclick="game.shuffleAndReset()">Shuffle</button>
+    </div>
+  </div>
+
+  <!-- Victory Screen -->
+  <div id="victory" class="screen">
+    <h2>🎉 You Win!</h2>
+    <p id="result"></p>
+    <button class="btn btn-primary" onclick="backToMenu()">Back to Menu</button>
+  </div>
+
+  <!-- Audio -->
+  <audio id="flip-sound" src="flip.mp3"></audio>
+  <audio id="win-sound" src="win.mp3"></audio>
+
+  <script>
+    // متغير للتحكم في كتم الصوت
+    let muted = false;
+
+    class MemoryGame {
+      constructor(symbols, size) {
+        this.size = size;
+        this.baseSymbols = symbols.slice(0, (size*size)/2);
+        this.symbols = this.baseSymbols.concat(this.baseSymbols);
+
+        this.cards = [];
+        this.flippedCards = [];
+        this.moves = 0;
+        this.matchedPairs = 0;
+        this.timer = null;
+        this.timeElapsed = 0;
+        this.isProcessing = false;
+        this.gameStarted = false;
+
+        this.generateCards();
+        this.renderBoard();
+        this.updateStats();
+      }
+
+      generateCards() {
+        this.cards = this.symbols.map(sym => ({
+          symbol: sym,
+          flipped: false,
+          matched: false
+        }));
+        this.cards = this.shuffle(this.cards);
+      }
+
+      shuffle(array) {
+        const a = array.slice();
+        for (let i = a.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [a[i], a[j]] = [a[j], a[i]];
+        }
+        return a;
+      }
+
+      renderBoard() {
+        const board = document.getElementById('game-board');
+        board.innerHTML = '';
+        board.style.gridTemplateColumns = `repeat(${this.size}, 1fr)`;
+
+        this.cards.forEach((card, index) => {
+          const cardElement = document.createElement('div');
+          cardElement.className = 'card';
+          if (card.flipped || card.matched) cardElement.classList.add('flipped');
+
+          cardElement.dataset.index = index;
+          cardElement.innerHTML = `
+            <div class="card-inner">
+              <div class="card-front">${card.flipped || card.matched ? card.symbol : ''}</div>
+              <div class="card-back">❓</div>
+            </div>
+          `;
+          cardElement.addEventListener('click', () => this.flipCard(index));
+          board.appendChild(cardElement);
+        });
+      }
+
+      flipCard(index) {
+        if (this.isProcessing) return;
+        const card = this.cards[index];
+        if (!card || card.flipped || card.matched) return;
+
+        if (!this.gameStarted) this.startGame();
+
+        card.flipped = true;
+        this.flippedCards.push({ card, index });
+        this.playSound("flip-sound");
+        this.renderBoard();
+
+        if (this.flippedCards.length === 2) {
+          this.moves++;
+          this.updateStats();
+          this.checkMatch();
+        } else {
+          this.updateStats();
+        }
+      }
+
+      checkMatch() {
+        this.isProcessing = true;
+        const [a, b] = this.flippedCards;
+
+        setTimeout(() => {
+          if (a.card.symbol === b.card.symbol) {
+            a.card.matched = true;
+            b.card.matched = true;
+            this.matchedPairs++;
+          } else {
+            a.card.flipped = false;
+            b.card.flipped = false;
+          }
+
+          this.flippedCards = [];
+          this.isProcessing = false;
+          this.renderBoard();
+          this.updateStats();
+
+          if (this.matchedPairs === this.cards.length / 2) {
+            clearInterval(this.timer);
+            this.playSound("win-sound");
+            setTimeout(() => showVictory(this.moves, this.timeElapsed, this.size), 500);
+          }
+        }, 800);
+      }
+
+      updateStats() {
+        document.getElementById('moves').textContent = this.moves;
+        document.getElementById('time').textContent = this.timeElapsed;
+        document.getElementById('matches').textContent = this.matchedPairs;
+      }
+
+      startGame() {
+        this.gameStarted = true;
+        this.timer = setInterval(() => {
+          this.timeElapsed++;
+          document.getElementById('time').textContent = this.timeElapsed;
+        }, 1000);
+      }
+
+      reset() {
+        clearInterval(this.timer);
+        this.flippedCards = [];
+        this.moves = 0;
+        this.matchedPairs = 0;
+        this.timeElapsed = 0;
+        this.gameStarted = false;
+        this.isProcessing = false;
+
+        this.cards.forEach(c => { c.flipped = false; c.matched = false; });
+        this.renderBoard();
+        this.updateStats();
+      }
+
+      shuffleAndReset() {
+        clearInterval(this.timer);
+        this.flippedCards = [];
+        this.moves = 0;
+        this.matchedPairs = 0;
+        this.timeElapsed = 0;
+        this.gameStarted = false;
+        this.isProcessing = false;
+
+        this.generateCards();
+        this.renderBoard();
+        this.updateStats();
+      }
+
+      playSound(id) {
+        if (muted) return; // لو كاتم الصوت متشغلش الصوت
+        const sound = document.getElementById(id);
+        if (sound) {
+          sound.currentTime = 0;
+          sound.play();
+        }
+      }
+    }
+
+    const allSymbols = ['🍎','🍌','🍒','🍇','🍉','🍋','🍓','🥝','🍍','🥥','🍑','🍈','🥭','🍐','🍏','🍊','🍆','🥕','🌽','🥔','🍅','🥒','🥦','🧄','🧅','🌶️','🥬','🍄','🥜','🌰','🍪','🍫'];
+
+    let game;
+
+    function startNewGame(size) {
+      document.getElementById("menu").classList.remove("active");
+      document.getElementById("victory").classList.remove("active");
+      document.getElementById("game").classList.add("active");
+
+      game = new MemoryGame(allSymbols, size);
+    }
+
+    function showVictory(moves, time, size) {
+      document.getElementById("game").classList.remove("active");
+      document.getElementById("victory").classList.add("active");
+      document.getElementById("result").textContent =
+        `Grid: ${size}x${size} | Moves: ${moves} | Time: ${time} sec`;
+    }
+
+    function backToMenu() {
+      document.getElementById("victory").classList.remove("active");
+      document.getElementById("menu").classList.add("active");
+    }
+
+    // زر كتم الصوت
+    const muteBtn = document.getElementById('mute-btn');
+    function updateMuteBtn() {
+      if (muted) {
+        muteBtn.innerHTML = "🔇";
+        muteBtn.classList.add('muted');
+      } else {
+        muteBtn.innerHTML = "🔊";
+        muteBtn.classList.remove('muted');
+      }
+    }
+    muteBtn.addEventListener('click', function() {
+      muted = !muted;
+      updateMuteBtn();
+    });
+    updateMuteBtn();
+  </script>
+</body>
+</html>، 
